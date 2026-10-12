@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 import type { FrameSize } from '../../hooks/useBrowserLive.input'
-import { overlayInset, topOverlays } from './browserLiveClearance'
+import { overlayInset, overlayScope, topOverlays } from './browserLiveClearance'
 
 /**
  * Fit the live-browser frame inside the part of the chat the person can see.
@@ -9,9 +9,9 @@ import { overlayInset, topOverlays } from './browserLiveClearance'
  * The frame box takes the frame's own aspect ratio, is as wide as the chat
  * column, and is never taller than the transcript's visible height minus the
  * card's own chrome (header, notices, loop line) and minus the part of the
- * transcript the title row and the pinned-prompt banner cover
- * (`browserLiveClearance.overlayInset`), so the grown card's header is never
- * under that banner. When the height cap bites,
+ * transcript the title row and the pinned-prompt banner of the card's own pane
+ * cover (`browserLiveClearance.overlayInset`), so the grown card's header is
+ * never under that banner. When the height cap bites,
  * the box narrows to keep the ratio and centres, so the whole page shows at
  * once with no inner or outer scroll. The canvas inside still draws with
  * `object-fit: contain`, so takeover input keeps mapping from the drawn rect
@@ -94,7 +94,7 @@ export function useFrameMaxHeight(cardRef: RefObject<HTMLElement>, boxRef: RefOb
     ro?.observe(scroller)
     ro?.observe(card)
     // The banner grows and shrinks (a longer prompt, its fold): re-fit with it.
-    for (const el of topOverlays()) ro?.observe(el)
+    for (const el of topOverlays(overlayScope(card))) ro?.observe(el)
     return () => {
       scroller.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(raf)

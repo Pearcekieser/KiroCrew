@@ -469,6 +469,89 @@ describe('TurnNavigationMinimap', () => {
   })
 })
 
+describe('TurnNavigationMinimap in the top-down layout (turns newest first)', () => {
+  // Screen order: marker i is turn `count - i`, so the top marker is the newest
+  // turn. Its message index says so: the newest prompt is the latest message.
+  const newestFirst = (count: number) => Array.from({ length: count }, (_, i) => ({
+    ...section(`t${count - i}`, i * 3 + 1, `Prompt ${count - i}`, ''),
+    msgIdx: (count - i) * 3,
+  }))
+
+  async function renderRail(count: number, windowed = false, items: ChatSection[] = newestFirst(count)) {
+    const scroller = buildScroller()
+    render(<TurnNavigationMinimap items={items} scrollerRef={{ current: scroller }} onNavigate={vi.fn()} windowed={windowed} newestFirst />)
+    const button = await screen.findByRole('button')
+    button.getBoundingClientRect = () => rect(100, 300, 8, 40)
+    act(() => button.focus())
+    return button
+  }
+
+  it('labels the top marker as the newest turn and the bottom marker as turn 1', async () => {
+    const button = await renderRail(12)
+    fireEvent.keyDown(button, { key: 'Home' })
+    expect(button.getAttribute('aria-label')).toBe('Turn 12 of 12: Prompt 12')
+    // The active title, its one neighbour (the turn below it) and the meta row.
+    expect(screen.getByRole('tooltip').textContent).toBe('#12Prompt 12#11Prompt 11Turn 12 of 12')
+    fireEvent.keyDown(button, { key: 'End' })
+    expect(button.getAttribute('aria-label')).toBe('Turn 1 of 12: Prompt 1')
+    expect(screen.getByRole('tooltip').textContent).toBe('#2Prompt 2#1Prompt 1Turn 1 of 12')
+  })
+
+  it('counts loaded turns from the oldest loaded one on a windowed rail', async () => {
+    const button = await renderRail(12, true)
+    fireEvent.keyDown(button, { key: 'Home' })
+    expect(button.getAttribute('aria-label')).toBe('Turn 12 of 12 loaded: Prompt 12')
+    expect(screen.getByTestId('turn-navigation-preview-meta').textContent).toBe('Turn 12 of 12 loaded')
+    fireEvent.keyDown(button, { key: 'End' })
+    expect(screen.getByTestId('turn-navigation-preview-meta').textContent).toBe('Turn 1 of 12 loaded')
+  })
+
+  it("a bucketed marker's meta row names its span oldest turn first", async () => {
+    const button = await renderRail(89)
+    // Bucket 0 of 89 turns over 44 body ticks covers the two newest turns.
+    fireEvent.keyDown(button, { key: 'Home' })
+    expect(screen.getByTestId('turn-navigation-preview-meta').textContent).toBe('Turns 88\u201389 of 89')
+    expect(screen.getByRole('tooltip').textContent).toContain('#89Prompt 89')
+    fireEvent.keyDown(button, { key: 'End' })
+    expect(screen.getByTestId('turn-navigation-preview-meta').textContent).toBe('Turn 1 of 89')
+  })
+
+  it('numbers a steer by its age, after the prompt it follows inside the newest block', async () => {
+    // Screen rows u1, a1, steer, live, u0, a0: the steer stays in u1's block.
+    // The turns in screen order are u1 (message 2), the steer (message 4) and
+    // u0 (message 0), so they are turns 2, 3 and 1.
+    const items = [
+      { ...section('u1', 0, 'Prompt 2', ''), msgIdx: 2 },
+      { ...section('steer', 2, 'Steer 3', ''), msgIdx: 4 },
+      { ...section('u0', 4, 'Prompt 1', ''), msgIdx: 0 },
+    ]
+    const button = await renderRail(3, false, items)
+    fireEvent.keyDown(button, { key: 'Home' })
+    expect(button.getAttribute('aria-label')).toBe('Turn 2 of 3: Prompt 2')
+    expect(screen.getByRole('tooltip').textContent).toBe('#2Prompt 2#3Steer 3Turn 2 of 3')
+    fireEvent.keyDown(button, { key: 'ArrowDown' })
+    expect(button.getAttribute('aria-label')).toBe('Turn 3 of 3: Steer 3')
+    expect(screen.getByRole('tooltip').textContent).toBe('#2Prompt 2#3Steer 3#1Prompt 1Turn 3 of 3')
+    fireEvent.keyDown(button, { key: 'End' })
+    expect(button.getAttribute('aria-label')).toBe('Turn 1 of 3: Prompt 1')
+  })
+
+  it("a bucketed marker's span covers every turn it holds when a steer breaks the run by age", async () => {
+    // 133 turns over 44 body ticks: three turns per marker. The top marker
+    // holds turn 132, its steer (turn 133) and turn 131, so its two ends are
+    // not the span's ends.
+    const count = 133
+    const items = Array.from({ length: count }, (_, i) => {
+      const n = i === 0 ? 132 : i === 1 ? 133 : count - i
+      return { ...section(`t${n}`, i, `Prompt ${n}`, ''), msgIdx: n * 2 }
+    })
+    const button = await renderRail(count, false, items)
+    fireEvent.keyDown(button, { key: 'Home' })
+    expect(screen.getByTestId('turn-navigation-preview-meta').textContent).toBe('Turns 131\u2013133 of 133')
+    expect(screen.getByRole('tooltip').textContent).toContain('#132Prompt 132')
+  })
+})
+
 /** A top-level assistant table as index.css lets it paint into the row's
  *  gutters: the real wrapper chain under a mounted row, stopping 40px from
  *  each pane edge (the pane is 0..1100) — the band the rail keeps. */
