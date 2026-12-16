@@ -159,6 +159,29 @@ class TestEligibility:
         )
         assert len(out) == 1
 
+    @pytest.mark.parametrize(
+        ("snoozed_until", "room", "kept"),
+        [
+            (NOW + 3600, True, True),
+            (NOW - 3600, True, True),
+            (NOW + 3600, False, False),
+            (True, True, False),
+            ("soon", True, False),
+        ],
+        ids=["due-later", "already-due", "no-room", "bool", "string"],
+    )
+    def test_snoozed_survives_the_window_while_there_is_room(
+        self, snoozed_until: object, room: bool, kept: bool
+    ) -> None:
+        sessions = [_session("slack:1.1", modified=NOW - 7200)]
+        out = channel_slots.eligible_channel_sessions(
+            sessions,
+            metadata={"slack:1.1": {"snoozed_until": snoozed_until}},
+            cutoff=NOW - 1800,
+            snooze_room=room,
+        )
+        assert bool(out) is kept
+
     def test_foldered_survives_the_window(self) -> None:
         sessions = [_session("slack:1.1", modified=NOW - 7200)]
         out = channel_slots.eligible_channel_sessions(
@@ -425,9 +448,7 @@ class TestSurfaceChannelSession:
         the key must not invent one: the tab shows the history without claiming
         to be two-way, rather than routing replies to a session the channel
         never reads."""
-        slot = channel_slots.surface_channel_session(
-            dashboard_state, _session("slack_1.1"), {}, []
-        )
+        slot = channel_slots.surface_channel_session(dashboard_state, _session("slack_1.1"), {}, [])
         assert slot is not None
         assert slot.linked_session_key == ""
 
@@ -617,6 +638,42 @@ class _FakeLog:
 
 @pytest.mark.usefixtures("frozen_clock")
 class TestReconcilePass:
+    def test_an_old_snoozed_session_is_surfaced_with_its_snooze_and_its_wake_fires(
+        self, dashboard_state: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from kiro_crew.dashboard import chat_folders, session_snooze, snooze_values
+
+        due = NOW + 3600
+        dashboard_state.conversation_log = _FakeLog(
+            [
+                _session("slack:1.1", modified=NOW - 99999),
+                _session("slack:2.2", modified=NOW - 99999),
+            ],
+            # The real log folds both spellings onto one file; the fake needs both keys,
+            # because the wake reads the line under the slot's own transcript key.
+            {
+                "slack:1.1": {"snoozed_until": due, "snooze_woke_at": NOW - 86400},
+                "slack_1.1": {"snoozed_until": due, "snooze_woke_at": NOW - 86400},
+            },
+        )
+        dashboard_state.push_slots_update = lambda: None  # type: ignore[method-assign]
+        assert asyncio.run(channel_slots.reconcile_channel_slots(dashboard_state, 30)) == 1
+        slot = dashboard_state._slots["slack_1.1"]
+        assert (slot.snoozed_until, slot.snooze_woke_at) == (due, NOW - 86400)
+
+        staged: list[object] = []
+
+        async def _save(state: Any, saved: Any, **kwargs: Any) -> bool:
+            staged.append(kwargs["snooze_override"])
+            kwargs["after_commit_under_lock"]()
+            return True
+
+        monkeypatch.setattr(chat_folders, "save_slot_off_loop", _save)
+        monkeypatch.setattr(snooze_values, "clock", lambda: due)
+        assert asyncio.run(session_snooze.wake_due_sessions(dashboard_state)) == ["slack_1.1"]
+        assert staged == [(None, due)]
+        assert (slot.snoozed_until, slot.snooze_woke_at) == (None, due)
+
     def test_surfaces_eligible_and_pushes_once(self, dashboard_state: Any) -> None:
         dashboard_state.conversation_log = _FakeLog(
             [
@@ -875,9 +932,9 @@ class TestReconcilePass:
         dashboard_state.push_slots_update = lambda: None  # type: ignore[method-assign]
 
         asyncio.run(channel_slots.reconcile_channel_slots(dashboard_state, 30))
-        assert log._meta["slack:1.1"].get("closed") is True, (
-            "a close written after the snapshot must survive the stale clear"
-        )
+        assert (
+            log._meta["slack:1.1"].get("closed") is True
+        ), "a close written after the snapshot must survive the stale clear"
 
     def test_overlapping_reconciles_are_serialized(self, dashboard_state: Any) -> None:
         """The periodic loop and a dispatcher-triggered immediate pass must not
@@ -1251,7 +1308,9 @@ class TestReconcileMore:
     ) -> None:
         dashboard_state.conversation_log = _FakeLog([_session("slack:1.1")], {})
         dashboard_state.push_slots_update = lambda: None  # type: ignore[method-assign]
-        monkeypatch.setattr(channel_slots, "surface_channel_session", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(
+            channel_slots, "surface_channel_session", lambda *_args, **_kwargs: None
+        )
 
         surfaced, complete = asyncio.run(channel_slots._reconcile_with_status(dashboard_state, 30))
 
@@ -1420,9 +1479,7 @@ class TestFailedTranscriptReadDefers:
         assert "slack_1.1" not in state._slots
 
     @pytest.mark.asyncio
-    async def test_a_genuinely_empty_transcript_still_surfaces(
-        self, dashboard_state: Any
-    ) -> None:
+    async def test_a_genuinely_empty_transcript_still_surfaces(self, dashboard_state: Any) -> None:
         state = dashboard_state
         _map_stems(state, "slack:1.1")
         state.conversation_log.list_sessions_status = lambda: ([_session("slack_1.1")], True)

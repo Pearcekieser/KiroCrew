@@ -66,6 +66,12 @@ from kiro_crew.dashboard.channel_folders import (
     folder_id_for_name,
     lookup_channel_folder,
 )
+from kiro_crew.dashboard.channel_slot_eligibility import (  # noqa: F401 (import path)
+    _close_stands,
+    _close_time,
+    eligible_channel_sessions,
+    snooze_room,
+)
 from kiro_crew.dashboard.channel_titles import rename_channel_title_live  # noqa: F401 (import path)
 from kiro_crew.dashboard.chat_utils import (
     _sync_dashboard_slots,
@@ -271,90 +277,6 @@ def project_channel_row_live(
         except Exception:
             logger.debug("channel turn projection: slot push failed", exc_info=True)
     return mid or None
-
-
-def _close_time(meta: dict[str, Any], file_mtime: float | None) -> float | None:
-    """Best-known epoch instant *meta*'s ``closed`` flag was written.
-
-    Prefers the explicit ``closed_at`` stamp (written alongside ``closed`` by
-    ``_save_slot_to_history``); falls back to the session file's mtime, which
-    the closing save set. ``None`` means the instant is unknowable — the
-    caller must treat the close as standing.
-    """
-    raw = meta.get("closed_at")
-    if raw is not None:
-        try:
-            return float(raw)
-        except (TypeError, ValueError):
-            pass
-    return file_mtime
-
-
-def _close_stands(
-    session: dict[str, Any],
-    meta: dict[str, Any],
-    mtimes: dict[str, float],
-) -> bool:
-    """True when the user's dismissal of this conversation is still in force.
-
-    A close is not permanent: channel-side activity strictly newer than the
-    close means the conversation came back to life after the user dismissed
-    it, so it re-qualifies for surfacing. The comparison is against the
-    session listing's ``modified`` (the channel file's last write). An unknown
-    close instant keeps the close standing, failing toward the user's explicit
-    action.
-
-    Only one flag to weigh: the tab and the channel share one transcript, so a
-    close is recorded once.
-    """
-    if not meta.get("closed"):
-        return False
-    closed_at = _close_time(meta, mtimes.get(session.get("key", "")))
-    if closed_at is None:
-        return True
-    return float(session.get("modified", 0) or 0) <= closed_at
-
-
-def eligible_channel_sessions(
-    sessions: list[dict[str, Any]],
-    *,
-    metadata: dict[str, dict[str, Any]],
-    cutoff: float | None,
-    mtimes: dict[str, float] | None = None,
-) -> list[dict[str, Any]]:
-    """Filter a ``list_sessions()`` result down to channel sessions to surface.
-
-    *metadata* maps session key -> ``get_metadata()`` result. *mtimes* maps the
-    same keys to their session-file mtimes, the fallback close instant for a
-    ``closed`` flag with no ``closed_at`` stamp (see :func:`_close_stands`);
-    with it absent, every close stands. *cutoff* is a unix timestamp; sessions
-    older than it are dropped unless pinned or foldered. ``None`` disables the
-    recency filter (mirrors ``restore_window_minutes=0``).
-
-    Pure and side-effect free so the eligibility rules are directly testable.
-    """
-    out: list[dict[str, Any]] = []
-    for s in sessions:
-        key = s.get("key", "")
-        if not key or not is_channel_session_key(key):
-            continue
-        meta = metadata.get(key) or {}
-        # A close only stands until the channel outruns it: activity newer
-        # than the close re-qualifies the session (and the reconciler then
-        # clears the stale flag — see reconcile_channel_slots).
-        if _close_stands(s, meta, mtimes or {}):
-            continue
-        # An ephemeral (incognito/temporary) session must never be surfaced as
-        # a durable slot; either the metadata line or the listing row can carry
-        # the mode, so both are classified.
-        modes = (meta.get("memory_mode"), s.get("memory_mode"))
-        if any(is_incognito_transcript(m) for m in modes):
-            continue
-        exempt = bool(meta.get("pinned")) or bool(meta.get("folder_id"))
-        if not exempt and cutoff is not None and float(s.get("modified", 0) or 0) < cutoff:
-            continue
-        out.append(s)
-    return out
 
 
 def needs_default_filing(meta: dict[str, Any]) -> bool:
@@ -1250,6 +1172,7 @@ async def _reconcile_channel_slots_locked(
         metadata=metadata,
         cutoff=cutoff,
         mtimes=mtimes,
+        snooze_room=snooze_room(state),
     )
     # Skip transcript reads for sessions that already own a slot — the steady state.
     pending = [s for s in eligible if channel_slot_name(s.get("key", "")) not in state._slots]
