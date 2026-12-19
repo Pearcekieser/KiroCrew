@@ -1080,3 +1080,63 @@ def validate_acp_failover(value: object) -> dict:
     if unusable:
         raise ValueError(f"chain names {unusable}, which cannot be selected here")
     return dict(value)
+
+
+#: ``agent.env``.
+AGENT_ENV_HELP = (
+    "Environment variables set on every agent process Kiro Crew starts for "
+    "a chat session, background session or subagent, on every backend, and "
+    "therefore inherited by everything that agent runs: shell tool calls, "
+    "the MCP servers the agent itself starts, and their children. Not the "
+    "gateway, MCP servers the gateway hosts, or Kiro Crew's own one-shot "
+    "helper commands. For non-sensitive configuration such as a proxy, a CA "
+    "bundle, an AWS profile or a package registry, e.g. "
+    '{"HTTPS_PROXY": "http://proxy.example:3128", "NO_PROXY": '
+    '"localhost,127.0.0.1", "AWS_PROFILE": "dev"}. A value set here wins '
+    "over the same variable "
+    "in the gateway's own environment; variables Kiro Crew sets for the "
+    "session itself still win over this map, except defaults it fills in "
+    "only when a name is unset (agent.child_env_defaults, the pytest-xdist "
+    "worker cap), which this map overrides. A name this map refuses is "
+    "rejected when the setting is saved (kirocrew config set or a dashboard "
+    "write fails and names the key and the reason), and dropped with a "
+    "warning naming the key if a hand edit puts it in config.json. Values "
+    "are stored in plaintext, so a name that looks like a credential, with "
+    "a name segment that is or ends in KEY, TOKEN, SECRET, PASSWORD, PASSWD "
+    "or CREDENTIAL (API_KEY, GITHUB_TOKEN, APIKEY), is refused: keep "
+    "credentials under Settings > Secrets. GOPRIVATE and "
+    "TOKENIZERS_PARALLELISM are not credential names. Also refused: names "
+    "Kiro Crew or the sandbox owns (PATH, HOME, TMPDIR, "
+    "DBUS_*_BUS_ADDRESS, KIROCREW_*, KIRO_*, OPENCODE_*, ...); names known "
+    "to make a shell, the loader, a runtime or a tool run code the command "
+    "did not name (LD_*, DYLD_*, PYTHON*, NODE_OPTIONS, BASH*, SHELLOPTS, "
+    "PS4, ZDOTDIR, IFS, SSH_*, GIT_* except GIT_TERMINAL_PROMPT and "
+    "GIT_SSL_CAINFO, and any name ending in PATH, LIB, OPT, OPTS, OPTIONS, "
+    "FLAGS, COMMAND, SHELL, EXECUTABLE, EDITOR, PAGER, ASKPASS, BROWSER, "
+    "...), including the location of a config file a tool may read a "
+    "program from (KUBECONFIG, AWS_CONFIG_FILE, any name ending in CONFIG, "
+    "CONFIG_DIR, CONFIG_FILE or CONFIG_HOME); the variables that move "
+    "a harness's sign-in directory (CLAUDE_CONFIG_DIR, CODEX_HOME, "
+    "XDG_CONFIG_HOME, XDG_DATA_HOME, ...); and names the agent environment "
+    "scrub removes. Takes effect for agent processes started after the "
+    "change: warm pooled processes and the shared background process are "
+    "replaced, while a session that is already running, and subagents "
+    "sharing its process, keep the environment that process started with."
+)
+#: ``agent.request_limit_gate`` (``acp/request_limit_gate.py``).
+REQUEST_LIMIT_GATE_HELP = (
+    "Pace every Kiro prompt in the gateway together once Kiro answers with "
+    "its per-user request limit (USER_REQUEST_RATE_EXCEEDED). One throttle "
+    "opens one cool-down for every session (30 s, doubling to 120 s) and caps "
+    "the prompts in flight at half of what was in flight, then the cap grows "
+    "by one per clean minute. A turn a person typed is never held by the cap, "
+    "and sub-agents start after chats and crons. Off by default: false sends "
+    "every prompt at once, as each session did before."
+)
+#: ``agent.request_limit_wait_secs``.
+REQUEST_LIMIT_WAIT_HELP = (
+    "How long a chat turn that Kiro throttled for the per-user request limit "
+    "keeps re-sending through the request limit gate before it ends on the "
+    "throttle row with Resume. Applies only while request_limit_gate is on. "
+    "Clamped to 0..86400."
+)
